@@ -385,6 +385,9 @@ st.markdown("""
 .fahis-bubble li::marker { font-size:.85em; }
 .fahis-bubble[dir="rtl"] { direction:rtl; text-align:right; font-family:Tahoma,Arial,sans-serif; }
 .fahis-bubble[dir="rtl"] ol { list-style-type:arabic-indic; }
+.st-key-welcome_options .stButton button {width:auto!important;min-width:0!important;padding:6px 12px!important;}
+.st-key-welcome_options .stButton {width:fit-content!important;}
+[data-testid="stChatInput"] {border-radius:20px;}
 </style>
 """,unsafe_allow_html=True)
 
@@ -429,47 +432,48 @@ if page.startswith('AI Assistant'):
         chat_area = st.container(height=350,border=False,key="fahis_chat_history")
         with chat_area:
             render_bubble('assistant', 'مرحباً بك في فاحص! كيف يمكنني مساعدتك اليوم؟\n\nاختر أحد الخيارات التالية أو اكتب استفسارك.' if ar else 'Hello! Welcome to FAHIS. How can I help you today?\n\nChoose one of the options below or feel free to type your inquiry.')
-            cols=st.columns(3)
             options=['خدمات فاحص','أسعار الفحص','استلام التقرير'] if ar else ['Our Services','Inspection Prices','My Report']
             prompts=['ما خدمات فاحص؟','كم أسعار الفحص؟','كيف أستلم التقرير؟'] if ar else ['What services do you offer?','How much does an inspection cost?','How do I receive my inspection report?']
-            for col,label,prompt in zip(cols,options,prompts):
-                if col.button(label,use_container_width=True):
-                    quick=prompt
+            with st.container(key='welcome_options', horizontal=True, gap='small'):
+                for i,(label,prompt) in enumerate(zip(options,prompts)):
+                    if st.button(label,key=f'welcome_{i}',width='content'):
+                        quick=prompt
 
             for role, body in history:
                 render_bubble(role, body)
-        # Nested chat_input renders inline in Streamlit.
-        typed=st.chat_input('اكتب رسالتك هنا...' if ar else 'Type your message here...',key='inline_chat')
+        # Native attachment control inside the chat composer.
+        submission=st.chat_input('اسأل فاحص الذكي' if ar else 'Ask FahisAi',
+            key='inline_chat_'+st.session_state.sid,
+            accept_file=True,file_type=['png','jpg','jpeg'],max_upload_size=5)
+        st.caption('صور تجريبية فقط، دون معلومات شخصية.' if ar else 'Sample screenshots only (PNG/JPG, up to 5 MB). AI mode sends images to the AI provider.')
 
-    with st.expander('خدمات فاحص / Services'):
-        service_labels = [pair[1 if ar else 0] for pair in SERVICES]
-        selected_service = st.selectbox('اختر خدمة' if ar else 'Choose a service', service_labels, index=None, key='mobile_service_picker')
-        if st.button('عرض الخدمة' if ar else 'View service', key='mobile_service_send', use_container_width=True) and selected_service:
-            quick = selected_service
-
+    typed=None
     img=None
-    analyze=False
-    with st.expander('📎 Attach Screenshot / إرفاق صورة'):
-        st.caption('Use sample screenshots only. AI mode sends the image to the AI provider.')
-        upload=st.file_uploader('PNG or JPG (max 5 MB)',type=['png','jpg','jpeg'],key='upload_'+st.session_state.sid+str(st.session_state.upload_version))
-        if upload:
+    invalid_upload=False
+    if submission is not None:
+        typed=submission.text.strip()
+        if submission.files:
+            upload=submission.files[0]
             try:
                 if upload.size>5*1024*1024:
                     raise ValueError('Maximum 5 MB')
-                im=Image.open(upload)
-                im.thumbnail((1600,1600))
-                b=io.BytesIO()
-                im.convert('RGB').save(b,format='PNG')
-                img=b.getvalue()
-                st.image(img,width=220)
-                analyze=st.button('تحليل الصورة' if ar else 'Analyze Screenshot')
+                with Image.open(upload) as im:
+                    if im.format not in ('PNG','JPEG') or im.width*im.height>25_000_000:
+                        raise ValueError('Unsupported image')
+                    im.thumbnail((1600,1600))
+                    b=io.BytesIO()
+                    im.convert('RGB').save(b,format='PNG')
+                    img=b.getvalue()
             except Exception:
-                st.error('Invalid image or file exceeds 5 MB.')
-    q=typed or (('حلل الصورة واشرح المشكلة' if ar else 'Analyze this screenshot and explain the issue.') if analyze else quick)
+                invalid_upload=True
+                st.error('الصورة غير صالحة أو كبيرة جداً.' if ar else 'Invalid image or file exceeds the size limit. Please try again.')
+    q=None if invalid_upload else (typed or (('حلل الصورة واشرح المشكلة' if ar else 'Analyze this screenshot and explain the issue.') if img else quick))
     if q:
-        send_image=img if typed or analyze else None
+        send_image=img
         with chat_area:
             render_bubble('user', q)
+            if send_image:
+                st.image(send_image,width=180)
             live = st.empty()
         render_bubble('assistant', 'جاري الرد…' if ar else 'Thinking…', live)
         try:
